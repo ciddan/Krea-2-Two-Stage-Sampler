@@ -514,12 +514,14 @@
         "Node name for S&R": "KreaDualResolutionSelector"
       },
       "widgets_values": [
-        "3:2",
+        "3:2 (Golden Landscape)",
         1,
         2,
         16,
         358927141353810,
-        "randomize"
+        "randomize",
+        false,
+        "1:1"
       ]
     },
     {

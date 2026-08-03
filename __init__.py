@@ -12,34 +12,81 @@ import latent_preview
 import nodes
 
 
-FIXED_ASPECT_RATIOS = {
-    "1:1": (1.0, 1.0),
-    "4:5": (4.0, 5.0),
-    "5:4": (5.0, 4.0),
-    "2:3": (2.0, 3.0),
-    "3:2": (3.0, 2.0),
-    "3:4": (3.0, 4.0),
-    "4:3": (4.0, 3.0),
-    "9:16": (9.0, 16.0),
-    "16:9": (16.0, 9.0),
-    "2.35:1": (2.35, 1.0),
-    "21:9": (21.0, 9.0),
-}
+ASPECT_RATIO_PRESETS = [
+    "1:1 (Perfect Square)",
+    "2:3 (Classic Portrait)",
+    "3:4 (Golden Ratio)",
+    "3:5 (Elegant Vertical)",
+    "4:5 (Artistic Frame)",
+    "5:7 (Balanced Portrait)",
+    "5:8 (Tall Portrait)",
+    "7:9 (Modern Portrait)",
+    "9:16 (Slim Vertical)",
+    "9:19 (Tall Slim)",
+    "9:21 (Ultra Tall)",
+    "9:32 (Skyline)",
+    "3:2 (Golden Landscape)",
+    "4:3 (Classic Landscape)",
+    "5:3 (Wide Horizon)",
+    "5:4 (Balanced Frame)",
+    "7:5 (Elegant Landscape)",
+    "8:5 (Cinematic View)",
+    "9:7 (Artful Horizon)",
+    "16:9 (Panorama)",
+    "19:9 (Cinematic Ultrawide)",
+    "21:9 (Epic Ultrawide)",
+    "32:9 (Extreme Ultrawide)",
+]
+
+
+def parse_ratio(text):
+    """'W:H' (ints or floats, optional trailing label) -> (w, h)."""
+    body = text.split("(")[0].strip()
+    parts = body.replace("x", ":").split(":")
+    if len(parts) != 2:
+        raise ValueError(
+            f"aspect ratio '{text}' must look like 'W:H', e.g. '16:9'")
+    try:
+        ratio_w, ratio_h = float(parts[0]), float(parts[1])
+    except ValueError:
+        raise ValueError(
+            f"aspect ratio '{text}' must be numeric, e.g. '2.39:1'")
+    if ratio_w <= 0 or ratio_h <= 0:
+        raise ValueError(f"aspect ratio '{text}' must be positive")
+    return ratio_w, ratio_h
+
+
+def _is_vertical(name):
+    ratio_w, ratio_h = parse_ratio(name)
+    return ratio_h > ratio_w
+
+
+def _is_horizontal(name):
+    ratio_w, ratio_h = parse_ratio(name)
+    return ratio_w > ratio_h
 
 
 RANDOM_ASPECT_RATIO_MODES = {
-    "Random": tuple(FIXED_ASPECT_RATIOS),
+    "Random": tuple(ASPECT_RATIO_PRESETS),
     "Random Vertical": tuple(
-        name for name, (width, height) in FIXED_ASPECT_RATIOS.items() if height > width
+        name for name in ASPECT_RATIO_PRESETS if _is_vertical(name)
     ),
     "Random Horizontal": tuple(
-        name for name, (width, height) in FIXED_ASPECT_RATIOS.items() if width > height
+        name for name in ASPECT_RATIO_PRESETS if _is_horizontal(name)
     ),
-    "Random Constrained": ("1:1", "4:5", "5:4", "2:3", "3:2", "3:4", "4:3"),
+    "Random Constrained": (
+        "1:1 (Perfect Square)",
+        "4:5 (Artistic Frame)",
+        "5:4 (Balanced Frame)",
+        "2:3 (Classic Portrait)",
+        "3:2 (Golden Landscape)",
+        "3:4 (Golden Ratio)",
+        "4:3 (Classic Landscape)",
+    ),
 }
 
 
-ASPECT_RATIOS = {**dict.fromkeys(RANDOM_ASPECT_RATIO_MODES), **FIXED_ASPECT_RATIOS}
+ASPECT_RATIOS = list(RANDOM_ASPECT_RATIO_MODES) + ASPECT_RATIO_PRESETS
 UPSCALE_METHODS = ["nearest-exact", "bilinear", "area", "bicubic", "bislerp"]
 
 
@@ -57,9 +104,8 @@ def _resolve_aspect_ratio(aspect_ratio, random_seed):
     return aspect_names[random.Random(random_seed).randrange(len(aspect_names))]
 
 
-def _dimensions_for(aspect_ratio, megapixels, multiple, random_seed=0):
-    selected_aspect_ratio = _resolve_aspect_ratio(aspect_ratio, random_seed)
-    ratio_w, ratio_h = FIXED_ASPECT_RATIOS[selected_aspect_ratio]
+def _dimensions_for(aspect_ratio, megapixels, multiple):
+    ratio_w, ratio_h = parse_ratio(aspect_ratio)
     total_pixels = megapixels * 1024 * 1024
     scale = math.sqrt(total_pixels / (ratio_w * ratio_h))
     width = max(multiple, _round_to_multiple(ratio_w * scale, multiple))
@@ -377,7 +423,7 @@ class KreaDualResolutionSelector:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "aspect_ratio": (list(ASPECT_RATIOS.keys()), {"default": "1:1"}),
+                "aspect_ratio": (ASPECT_RATIOS, {"default": "1:1 (Perfect Square)"}),
                 "base_megapixels": ("FLOAT", {"default": 1.0, "min": 0.1, "max": 16.0, "step": 0.1}),
                 "final_megapixels": ("FLOAT", {"default": 2.0, "min": 0.1, "max": 16.0, "step": 0.1}),
                 "multiple": ("INT", {"default": 16, "min": 8, "max": 128, "step": 8}),
@@ -391,6 +437,15 @@ class KreaDualResolutionSelector:
                         "advanced": True,
                     },
                 ),
+                "custom_ratio": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Use custom_aspect_ratio instead of the "
+                    "preset list.",
+                }),
+                "custom_aspect_ratio": ("STRING", {
+                    "default": "1:1",
+                    "tooltip": "W:H, ints or floats - '16:9', '2.39:1'.",
+                }),
             }
         }
 
@@ -399,9 +454,13 @@ class KreaDualResolutionSelector:
     FUNCTION = "execute"
     CATEGORY = "Ashen3"
 
-    def execute(self, aspect_ratio, base_megapixels, final_megapixels, multiple, random_seed=0):
-        base_width, base_height = _dimensions_for(aspect_ratio, base_megapixels, multiple, random_seed)
-        final_width, final_height = _dimensions_for(aspect_ratio, final_megapixels, multiple, random_seed)
+    def execute(self, aspect_ratio, base_megapixels, final_megapixels, multiple, random_seed=0, custom_ratio=False, custom_aspect_ratio="1:1"):
+        if custom_ratio:
+            selected = custom_aspect_ratio
+        else:
+            selected = _resolve_aspect_ratio(aspect_ratio, random_seed)
+        base_width, base_height = _dimensions_for(selected, base_megapixels, multiple)
+        final_width, final_height = _dimensions_for(selected, final_megapixels, multiple)
         return (base_width, base_height, final_width, final_height, random_seed)
 
 
